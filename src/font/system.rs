@@ -27,16 +27,14 @@ pub struct FontMatchKey {
     pub(crate) font_weight: u16,
     pub(crate) font_stretch: u16,
     pub(crate) id: fontdb::ID,
-    pub(crate) variable_weight_match: bool,
 }
 
 /// The `wght` axis range of every face read so far, keyed by face.
 ///
-/// Matching a new weight used to open and parse every font file in the
-/// database to read this axis, which with ~1 500 system faces stalled the
-/// first text in a new weight by tens of milliseconds, and far longer once the
-/// files left the page cache (enzUI-ICED #3399). The range never changes for a
-/// face, so each file is read at most once.
+/// Querying this lazily — only for faces whose family already matches the
+/// requested or fallback family — avoids opening and parsing every font file in
+/// the database (~1 500 system faces) on the first weight match at app startup.
+/// The range never changes for a face, so each checked file is read at most once.
 #[derive(Debug, Default)]
 pub(crate) struct WeightAxes {
     ranges: HashMap<fontdb::ID, Option<(f32, f32)>>,
@@ -46,20 +44,27 @@ pub(crate) struct WeightAxes {
 }
 
 impl WeightAxes {
-    fn range(&mut self, face: &FaceInfo, db: &fontdb::Database) -> Option<(f32, f32)> {
+    fn range(&mut self, id: fontdb::ID, db: &fontdb::Database) -> Option<(f32, f32)> {
         #[cfg(test)]
         let reads = &mut self.reads;
-        *self.ranges.entry(face.id).or_insert_with(|| {
+        *self.ranges.entry(id).or_insert_with(|| {
             #[cfg(test)]
             {
                 *reads += 1;
             }
-            db.with_face_data(face.id, |font_data, face_index| {
+            db.with_face_data(id, |font_data, face_index| {
                 let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
                 let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
                 Some((axis.min_value(), axis.max_value()))
             })
             .flatten()
+        })
+    }
+
+    pub(crate) fn contains(&mut self, id: fontdb::ID, weight: u16, db: &fontdb::Database) -> bool {
+        self.range(id, db).is_some_and(|(min, max)| {
+            let w = weight as f32;
+            w >= min && w <= max
         })
     }
 
@@ -71,21 +76,10 @@ impl WeightAxes {
 }
 
 impl FontMatchKey {
-    fn new(
-        attrs: &Attrs,
-        face: &FaceInfo,
-        db: &fontdb::Database,
-        axes: &mut WeightAxes,
-    ) -> FontMatchKey {
+    fn new(attrs: &Attrs, face: &FaceInfo) -> FontMatchKey {
         // TODO: smarter way of detecting emoji
         let not_emoji = !face.post_script_name.contains("Emoji");
         let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
-
-        let variable_weight_match = font_weight_diff != 0
-            && axes.range(face, db).is_some_and(|(min, max)| {
-                let w = attrs.weight.0 as f32;
-                w >= min && w <= max
-            });
         let font_weight = face.weight.0;
         let font_stretch_diff = attrs.stretch.to_number().abs_diff(face.stretch.to_number());
         let font_stretch = face.stretch.to_number();
@@ -108,7 +102,6 @@ impl FontMatchKey {
             font_weight,
             font_stretch,
             id,
-            variable_weight_match,
         }
     }
 }
@@ -634,10 +627,10 @@ impl FontSystem {
                 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
                 let now = std::time::Instant::now();
 
-                let (db, axes) = (&self.db, &mut self.weight_axes);
-                let mut font_match_keys = db
+                let mut font_match_keys = self
+                    .db
                     .faces()
-                    .map(|face| FontMatchKey::new(attrs, face, db, axes))
+                    .map(|face| FontMatchKey::new(attrs, face))
                     .collect::<Vec<_>>();
 
                 // Sort so we get the keys with weight_offset=0 first
@@ -663,7 +656,7 @@ impl FontSystem {
                         font_match_keys.insert(0, match_key);
                     } else if let Some(face) = self.db.face(id) {
                         // else insert in front
-                        let match_key = FontMatchKey::new(attrs, face, db, axes);
+                        let match_key = FontMatchKey::new(attrs, face);
                         font_match_keys.insert(0, match_key);
                     } else {
                         log::error!("Could not get face from db, that should've been there.");
@@ -686,6 +679,11 @@ impl FontSystem {
         self.db
             .face(id)
             .is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name))
+    }
+
+    /// Whether the face supports `weight` via a variable `wght` axis (cached per face).
+    pub(crate) fn face_supports_variable_weight(&mut self, id: fontdb::ID, weight: u16) -> bool {
+        self.weight_axes.contains(id, weight, &self.db)
     }
 
     /// Get the cached monospace font match data for the given attributes.
@@ -718,14 +716,15 @@ impl FontSystem {
         }
 
         let font_match_keys = self.get_font_matches(attrs);
-        let default_family_name = self.db.family_name(&attrs.family);
+        let default_family_name = self.db.family_name(&attrs.family).to_owned();
 
         let mut keys = Vec::new();
         let mut default_key = None;
         for m_key in font_match_keys.iter() {
             if default_key.is_none()
-                && (m_key.font_weight_diff == 0 || m_key.variable_weight_match)
-                && self.face_contains_family(m_key.id, default_family_name)
+                && self.face_contains_family(m_key.id, &default_family_name)
+                && (m_key.font_weight_diff == 0
+                    || self.face_supports_variable_weight(m_key.id, attrs.weight.0))
             {
                 default_key = Some(*m_key);
             }
@@ -975,23 +974,45 @@ mod weight_axis_tests {
             Weight::BOLD,
         ];
 
-        // A face is read only for a weight it does not have, so the first
-        // weight reads some faces and later ones read the rest.
+        // get_font_matches ranks faces without reading any font files from disk.
         for weight in weights {
             let matches = fonts.get_font_matches(&Attrs::new().weight(weight));
             assert!(matches.len() >= faces, "every face is ranked");
         }
+        assert_eq!(
+            fonts.weight_axes.reads(),
+            0,
+            "get_font_matches should not eagerly read font files"
+        );
+
+        // Shaping across weights reads only faces in the matched family, and
+        // each checked face is read at most once.
+        let mut buf = crate::Buffer::new(&mut fonts, crate::Metrics::new(14.0, 20.0));
+        for weight in weights {
+            buf.set_text(
+                "Hello world",
+                &Attrs::new().weight(weight),
+                crate::Shaping::Advanced,
+                None,
+            );
+            buf.shape_until_scroll(&mut fonts, false);
+        }
         let reads = fonts.weight_axes.reads();
         assert!(
-            reads > 0 && reads <= faces,
+            reads <= faces,
             "{reads} reads for {faces} faces"
         );
 
-        // Matching the same weights again, after the match cache is gone,
-        // reads nothing more.
+        // Re-shaping after clearing the match cache reads nothing more.
         fonts.font_matches_cache.clear();
         for weight in weights {
-            let _ = fonts.get_font_matches(&Attrs::new().weight(weight));
+            buf.set_text(
+                "Hello world",
+                &Attrs::new().weight(weight),
+                crate::Shaping::Advanced,
+                None,
+            );
+            buf.shape_until_scroll(&mut fonts, false);
         }
         assert_eq!(
             fonts.weight_axes.reads(),
