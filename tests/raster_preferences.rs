@@ -1,7 +1,5 @@
 // Modified by enzUI contributors. See FORK.md.
-//! Glyphs follow the desktop's hinting and antialiasing choice (enzICED).
-//!
-//! One test in its own target: the choice is process-wide.
+//! The process-wide raster settings require a separate test binary.
 
 use cosmic_text::{
     Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent,

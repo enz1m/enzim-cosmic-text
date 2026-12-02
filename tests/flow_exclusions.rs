@@ -1,7 +1,4 @@
 // Modified by enzUI contributors. See FORK.md.
-//! Text flows around exclusion rectangles: rows beside one wrap in the gap it
-//! leaves, rows below it return to the full width, a row with no usable gap
-//! moves below it, and hit testing, edits and moving the exclusion follow.
 
 use cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Exclusion, Family, FontSystem, LineEnding, Metrics,
@@ -145,8 +142,6 @@ fn edits_above_and_moving_the_exclusion_lay_the_rows_out_again() {
     let second: Vec<_> = rows(&buffer).into_iter().filter(|r| r.0 == 1).collect();
     assert!(second[0].2 >= 120.0 && second[0].1 == LINE, "{second:?}");
 
-    // Two lines inserted above push the paragraph down to 60: its first row
-    // is still beside the exclusion, its second is past its bottom.
     for _ in 0..2 {
         buffer.lines.insert(
             0,
@@ -219,8 +214,7 @@ fn an_anchored_exclusion_moves_with_its_line_and_leaves_the_lines_before_it_alon
     );
     buffer.note_encapsulated_line_mutation();
     buffer.shape_until_scroll(&mut fonts, false);
-    // The anchor index is the caller's: it now names the inserted line's
-    // successor, so the caller moves it with the edit.
+    // Buffer edits do not update the caller's exclusion anchor index.
     buffer.set_exclusions(&[Exclusion::anchored(2, 0.0, 0.0, 120.0, 30.0)]);
     buffer.shape_until_scroll(&mut fonts, false);
     let after = rows(&buffer);

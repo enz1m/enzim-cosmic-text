@@ -1,13 +1,10 @@
 // Modified by enzUI contributors. See FORK.md.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Font matching through the system's fontconfig (enzICED).
+//! Font matching through system fontconfig.
 //!
-//! GTK and Qt ask fontconfig which family draws a generic name
-//! (`sans-serif`) or a language (`sans-serif:lang=ar`), so the user's
-//! substitution rules and installed fonts decide. This module asks the same
-//! questions. `libfontconfig.so.1` is loaded at run time; without it every
-//! query answers `None` and the built-in lists apply.
+//! Queries return `None` when `libfontconfig.so.1` is unavailable, allowing
+//! callers to use built-in fallbacks.
 
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -74,11 +71,8 @@ impl Library {
 
     fn query(&self, pattern: &str) -> Option<FontMatch> {
         let pattern = CString::new(pattern).ok()?;
-        // SAFETY: `pattern` is a NUL-terminated string; the parsed and the
-        // matched patterns are owned here and destroyed once, after their
-        // values were copied out. A null configuration means fontconfig's
-        // current one, which it initialises on first use and which is safe to
-        // use from several threads.
+        // SAFETY: The input is NUL-terminated, both patterns are owned here,
+        // and fontconfig's current configuration supports concurrent queries.
         unsafe {
             let parsed = (self.name_parse)(pattern.as_ptr().cast());
             if parsed.is_null() {
@@ -104,9 +98,8 @@ impl Library {
     /// `matched` must be a live pattern.
     unsafe fn read(&self, matched: Pattern) -> Option<FontMatch> {
         let mut family: *mut u8 = core::ptr::null_mut();
-        // SAFETY: the caller guarantees `matched` is live; the object names
-        // are NUL-terminated, and a returned string lives as long as the
-        // pattern, so it is copied before the pattern goes.
+        // SAFETY: The caller guarantees a live pattern, and borrowed strings
+        // are copied while it remains live.
         unsafe {
             if (self.get_string)(matched, c"family".as_ptr(), 0, &mut family) != RESULT_MATCH
                 || family.is_null()
@@ -134,11 +127,10 @@ impl Library {
     }
 }
 
-// SAFETY: the library holds only function pointers into a loaded shared
-// object that is never unloaded while the process runs, and fontconfig's
-// matching functions are thread-safe.
+// SAFETY: Function pointers remain valid while the library is retained, and
+// matching supports concurrent calls.
 unsafe impl Send for Library {}
-// SAFETY: as above.
+// SAFETY: The retained library exposes thread-safe matching functions.
 unsafe impl Sync for Library {}
 
 fn library() -> Option<&'static Library> {
@@ -236,7 +228,7 @@ pub(crate) fn script_fallback(
 mod tests {
     use super::*;
 
-    /// fontconfig's answer, as the `fc-match` tool gives it.
+    // Use the system matcher as the reference for the direct library call.
     fn fc_match(pattern: &str) -> Option<String> {
         let output = std::process::Command::new("fc-match")
             .args(["-f", "%{family[0]}", pattern])
@@ -252,7 +244,6 @@ mod tests {
     fn matches_agree_with_fc_match() {
         for pattern in ["sans-serif", "monospace", "sans-serif:lang=ar"] {
             let Some(expected) = fc_match(pattern) else {
-                // No fontconfig tools on this host.
                 return;
             };
             let found = match_pattern(pattern).expect("fontconfig is installed");

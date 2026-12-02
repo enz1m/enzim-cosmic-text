@@ -12,20 +12,16 @@ bitflags::bitflags! {
         const DISABLE_HINTING = 2;
         /// Render as a pixel font
         const PIXEL_FONT = 4;
-        /// Render without antialiasing: every pixel fully on or off
-        /// (enzICED)
+        /// Thresholds glyph coverage into fully opaque or transparent pixels.
         const MONOCHROME = 8;
     }
 }
 
-/// The flags every new [`CacheKey`] carries (enzICED): the desktop's
-/// hinting and antialiasing choice, as [`CacheKeyFlags::DISABLE_HINTING`]
-/// and [`CacheKeyFlags::MONOCHROME`].
+// Desktop hinting and antialiasing flags applied to new cache keys.
 static RASTER_FLAGS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// Sets how glyphs are rasterized from now on: hinted or not, antialiased or
-/// not (enzICED). The choice is part of every new [`CacheKey`], so glyphs
-/// cached under the old one are not reused.
+/// Sets hinting and antialiasing for subsequent glyph rasterization.
+/// Changing either preference prevents reuse of glyphs cached under the old settings.
 pub fn set_raster_preferences(hinting: bool, antialias: bool) {
     let mut flags = CacheKeyFlags::empty();
     flags.set(CacheKeyFlags::DISABLE_HINTING, !hinting);

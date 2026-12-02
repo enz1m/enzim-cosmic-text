@@ -21,8 +21,7 @@ pub struct BufferLine {
     layout_opt: Cached<Vec<LayoutLine>>,
     shaping: Shaping,
     metadata: Option<usize>,
-    /// The paragraph top the cached layout flowed around exclusions at, or
-    /// `None` when it was laid out without any.
+    // The paragraph top is part of the layout cache key only with exclusions.
     flow_top: Option<f32>,
 }
 
@@ -74,7 +73,7 @@ impl BufferLine {
         &self.text
     }
 
-    /// Get the shaping strategy (enzICED).
+    /// Returns the line's shaping strategy.
     pub fn shaping(&self) -> Shaping {
         self.shaping
     }
@@ -223,13 +222,8 @@ impl BufferLine {
         self.layout_opt.set_unused();
     }
 
-    /// Drop the shaping and layout caches together with their allocations.
-    ///
-    /// [`reset_shaping`](Self::reset_shaping) keeps the old values so the next
-    /// shaping can reuse their capacity, which never returns that memory. An
-    /// owner that bounds a long document's memory releases off-screen lines
-    /// with this instead (enzICED #1); the line shapes again from its text and
-    /// attributes on next use.
+    /// Releases the shaping and layout allocations.
+    /// The next use rebuilds both caches from the line's text and attributes.
     pub fn release_caches(&mut self) {
         if self.layout_opt.get().is_some() {
             crate::instrument::layouts_invalidated(1);

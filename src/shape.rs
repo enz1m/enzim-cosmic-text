@@ -1708,8 +1708,6 @@ impl ShapeLine {
                 let line_range = para_info.range.clone();
                 let levels = Self::adjust_levels(&unicode_bidi::Paragraph::new(&bidi, para_info));
 
-                // Find consecutive level runs. We use this to create Spans.
-                // Each span is a set of characters with equal levels.
                 let mut start = line_range.start;
                 let mut run_level = levels[start];
 
@@ -1720,7 +1718,6 @@ impl ShapeLine {
                     .skip(start + 1)
                 {
                     if new_level != run_level {
-                        // End of the previous run, start of a new one.
                         let mut span = cached_spans.pop().unwrap_or_else(ShapeSpan::empty);
                         span.build(
                             font_system,
@@ -2690,9 +2687,7 @@ impl ShapeLine {
         hinting: Hinting,
         flow: Option<crate::flow::Flow<'_>>,
     ) {
-        // Each wrapped row's leading inset, wrap width and skipped space. Empty
-        // without exclusions, a wrap width or wrapping, which leaves every row
-        // at the full width as before.
+        // The full row width applies when wrap bands are absent.
         let mut bands = Vec::new();
         if let (Some(flow), Some(width), false) = (flow, width_opt, wrap == Wrap::None) {
             crate::flow::row_bands(
@@ -3279,10 +3274,7 @@ impl ShapeLine {
                 x = x.round();
             }
 
-            // The shift from the unaligned origin, not an absolute position:
-            // zero for every unaligned row, and signed with the paragraph
-            // direction for the rest. Captured before the glyph loop advances
-            // `x`.
+            // Capture the offset before glyph placement advances `x`.
             let row_align_offset = x - start_x;
 
             // TODO: Only certain `is_whitespace` chars are typically expanded but this is what is
@@ -3587,9 +3579,7 @@ impl ShapeLine {
             // line is inside a span with its own metrics), falling back to
             // the buffer's base line height.
             //
-            // An empty row has no width to correct against, so the correction
-            // collapses to the whole column: centred puts the caret in the
-            // middle, right and end at the trailing edge.
+            // Align an empty row's caret against the full column width.
             let row = band(0);
             let row_start = if bands.is_empty() {
                 0.0

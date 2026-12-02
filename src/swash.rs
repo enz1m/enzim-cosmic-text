@@ -78,8 +78,6 @@ fn swash_image(
     })
     // Render the image
     .render(&mut scaler, cache_key.glyph_id)?;
-    // enzICED: without antialiasing a coverage mask is thresholded, so every
-    // pixel is fully on or off.
     if cache_key.flags.contains(CacheKeyFlags::MONOCHROME) && image.content == SwashContent::Mask {
         for coverage in &mut image.data {
             *coverage = if *coverage >= 128 { 255 } else { 0 };

@@ -103,10 +103,7 @@ impl LayoutGlyph {
             self.font_size * scale,
             (
                 (self.x + x_offset).mul_add(scale, offset.0),
-                // Hinting in Y axis. enzUI-ICED #3091: nearest, not `truncf`.
-                // Truncation always snapped a glyph up, by up to one physical
-                // pixel (half on average), so text sat high in every centred
-                // control, most visibly at fractional scales.
+                // Round to the nearest pixel to avoid upward bias at fractional scales.
                 math::roundf((self.y - y_offset).mul_add(scale, offset.1)),
             ),
             self.font_weight,
@@ -141,21 +138,11 @@ pub struct LayoutLine {
     pub glyphs: Vec<LayoutGlyph>,
     /// Text decoration spans covering ranges of glyphs
     pub decorations: Vec<DecorationSpan>,
-    /// How far alignment moved this row from where an unaligned row would
-    /// start, in the same units as [`LayoutGlyph::x`] and hinted the same way.
+    /// Signed offset from the unaligned row origin, in [`LayoutGlyph::x`] units.
     ///
-    /// Signed with the paragraph's direction: positive moves a left-to-right
-    /// row toward the trailing edge, negative moves a right-to-left one. It is
-    /// `0.0` for every unaligned row, so a reader that assumes rows begin where
-    /// they always did keeps its answer by adding this.
-    ///
-    /// A row with no glyphs — an empty line, or one holding only a line ending
-    /// — has no glyph to read a position off, which is the case this field
-    /// exists for: the caret of an empty centred paragraph belongs at the
-    /// centre of the column.
-    ///
-    /// A row laid out beside an [`Exclusion`](crate::Exclusion) also counts
-    /// its leading inset here: the row starts that much further in.
+    /// Positive values move LTR rows toward the trailing edge and negative values
+    /// do the same for RTL rows. The offset includes exclusion insets and can
+    /// position a caret even when the row has no glyphs.
     pub align_offset: f32,
     /// Space above the row that it skipped to get below an
     /// [`Exclusion`](crate::Exclusion) leaving no usable gap at its height;

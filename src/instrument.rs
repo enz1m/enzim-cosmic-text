@@ -21,12 +21,7 @@ pub struct Counters {
     pub layouts_invalidated: u64,
     /// Logical lines whose shape or layout cache was actually rebuilt.
     pub lines_shaped: u64,
-    /// Visible-window shaping passes that dirty resolution actually ran.
-    ///
-    /// `shape_until_scroll` is called on every frame, but it returns early
-    /// when the buffer is clean. This counts the passes that were *not*
-    /// skipped, so a caller can prove that an idle frame announced no
-    /// mutation and therefore walked no visible rows (enzUI-ICED #1802).
+    /// Viewport-shaping passes that ran after dirty discovery.
     pub visible_shape_passes: u64,
 }
 

@@ -31,12 +31,7 @@ bitflags::bitflags! {
         const SCROLL    = 0b1000;
         /// Base direction changed, reshape every line (some characters like '(' are shaped differently based on direction)
         const DIRECTION = 0b1_0000;
-        /// An owner that keeps `lines` encapsulated announced its own direct
-        /// line mutation (enzUI-ICED #1804). Nothing to invalidate here: the
-        /// mutation already dropped whatever caches it invalidated, so this
-        /// only says "a redraw and a re-measure are due", which is exactly
-        /// what the conservative discovery scan concluded when it found the
-        /// same mutation by searching for it.
+        /// Direct line edits that require redraw and measurement.
         const LINES_MUTATED = 0b10_0000;
     }
 }
@@ -363,9 +358,7 @@ pub struct Buffer {
     direction: Direction,
     /// Dirty flags tracking which properties changed since last layout
     dirty: DirtyFlags,
-    /// The owner has promised that `lines` is encapsulated: see
-    /// [`Buffer::set_lines_encapsulated`]. Off by default, so the public API's
-    /// conservative discovery is unchanged for every other caller.
+    // Enables explicit line-change notifications in place of discovery.
     lines_encapsulated: bool,
     /// Rectangles the text flows around; see [`Buffer::set_exclusions`].
     exclusions: Vec<Exclusion>,
@@ -387,9 +380,7 @@ impl Clone for Buffer {
             hinting: self.hinting,
             direction: self.direction,
             dirty: self.dirty,
-            // A clone's lines belong to whoever holds the clone, and they have
-            // promised nothing. Cloning therefore returns to the conservative
-            // default rather than inheriting someone else's contract.
+            // A clone has a new owner who has yet to opt into explicit notifications.
             lines_encapsulated: false,
             exclusions: self.exclusions.clone(),
         }
@@ -462,45 +453,24 @@ impl Buffer {
         }
     }
 
-    /// Promise that this buffer's [`lines`](Self::lines) are **encapsulated**:
-    /// that the owner never hands them out mutably, and that any direct
-    /// mutation it makes itself is announced with
-    /// [`note_encapsulated_line_mutation`](Self::note_encapsulated_line_mutation).
+    /// Use explicit notifications for direct edits to [`Self::lines`].
     ///
-    /// Off by default, and this is the only way to turn it on, so the ordinary
-    /// public contract is untouched: a caller who reaches into the public
-    /// `lines` vector -- replacing, pushing, splicing or invalidating a line,
-    /// on screen or far off it -- is still discovered by the conservative scan
-    /// in the shaping entry points.
-    ///
-    /// An owner that *can* make the promise buys an important property: that
-    /// scan reads every line of the document on every shaping pass, which on a
-    /// 920 919 line document cost a measured ~40 ms per frame and was most of
-    /// what made a 40 MB file uneditable (enzUI-ICED #1804). The promise
-    /// replaces the search with the announcement.
-    ///
-    /// # Panics
-    ///
-    /// Never. Breaking the promise does not panic; it makes a mutation the
-    /// buffer was not told about invisible to shaping, which is why the flag
-    /// is opt-in and named after the property it requires.
+    /// The owner must keep mutable access to the lines private and call
+    /// [`Self::note_encapsulated_line_mutation`] for each direct edit.
+    /// The default scans all lines for changes. With this enabled, shaping
+    /// skips the scan and may miss unreported edits.
     pub fn set_lines_encapsulated(&mut self, encapsulated: bool) {
         self.lines_encapsulated = encapsulated;
     }
 
-    /// Whether the owner made the promise in
-    /// [`set_lines_encapsulated`](Self::set_lines_encapsulated).
+    /// Returns whether explicit line-change notifications are enabled.
     pub const fn lines_encapsulated(&self) -> bool {
         self.lines_encapsulated
     }
 
-    /// Announce a direct mutation of [`lines`](Self::lines) made by the owner
-    /// that promised [`set_lines_encapsulated`](Self::set_lines_encapsulated).
+    /// Reports a direct edit to [`Self::lines`] for redraw and measurement.
     ///
-    /// This is what that owner uses instead of being found by the discovery
-    /// scan, and it is not restricted to the visible region: announcing a
-    /// change to a line far above the viewport re-measures the document's
-    /// geometry exactly as the scan did.
+    /// Report edits throughout the buffer, including outside the visible region.
     pub fn note_encapsulated_line_mutation(&mut self) {
         self.dirty |= DirtyFlags::LINES_MUTATED;
     }
@@ -510,14 +480,10 @@ impl Buffer {
     fn resolve_dirty(&mut self) -> bool {
         let dirty = self.dirty;
         if dirty.is_empty() {
-            // The owner promised there is nothing to discover, and announces
-            // its own direct mutations through the flag above (#1804).
             if self.lines_encapsulated {
                 return false;
             }
-            // `lines` is public, so the conservative entry point must discover
-            // BufferLine invalidation performed outside Buffer's setters.
-            // Count every inspected line, including the matching one.
+            // Public line mutations can bypass buffer setters and require discovery.
             let mut inspected = 0;
             let externally_dirty = self.lines.iter().any(|line| {
                 inspected += 1;
@@ -681,9 +647,6 @@ impl Buffer {
     }
 
     fn shape_visible(&mut self, font_system: &mut FontSystem, prune: bool) {
-        // Dirty resolution let this pass through: the visible window is walked
-        // and its scroll position re-derived. A frame that announces no
-        // mutation must not reach here (enzUI-ICED #1802).
         crate::instrument::visible_shape_pass();
 
         let metrics = self.metrics;
@@ -859,14 +822,7 @@ impl Buffer {
         )
     }
 
-    /// Walk the lines above `line_i` from the top, laying each out, and
-    /// resolve the exclusions anchored to the lines reached (`line_i`'s
-    /// included) into content coordinates. Returns `line_i`'s top, or `None`
-    /// when the walk stopped early: once the lines are below every resolved
-    /// exclusion and no anchor remains up to `line_i`, nothing can reach it.
-    ///
-    /// The walk therefore costs the lines down to the lowest exclusion or
-    /// anchor, not the document.
+    // Resolve line anchors through the lowest exclusion or last relevant anchor.
     fn walk_flow(
         &mut self,
         font_system: &mut FontSystem,
@@ -916,9 +872,8 @@ impl Buffer {
         (Some(top), resolved)
     }
 
-    /// Each exclusion in content coordinates, in the order they were set, an
-    /// anchored one placed at its line's current top; `None` for one anchored
-    /// past the last line. Lays out the lines down to the anchors to find them.
+    /// Returns exclusions in registration order in content coordinates.
+    /// An anchor past the last line yields `None`.
     pub fn resolved_exclusions(&mut self, font_system: &mut FontSystem) -> Vec<Option<Exclusion>> {
         let exclusions = self.exclusions.clone();
         exclusions
@@ -937,14 +892,10 @@ impl Buffer {
             .collect()
     }
 
-    /// Set the rectangles the text flows around, in content coordinates (see
-    /// [`Exclusion`]). Each wrapped row is laid out in the widest gap they
-    /// leave at its height, and a row they leave no usable gap for moves
-    /// below them. Rows only flow when the buffer has a width and wraps.
+    /// Sets the exclusion rectangles used when a buffer has a width and wraps.
     ///
-    /// Laying out a line finds its top by laying out the lines above it, down
-    /// to the lowest exclusion or anchor, so the cost grows with how far down
-    /// the exclusions reach, not with the document.
+    /// Each row uses the widest available gap or moves below an obstruction.
+    /// Resolving anchors can require laying out all lines down to the last exclusion.
     pub fn set_exclusions(&mut self, exclusions: &[Exclusion]) {
         if self.exclusions != exclusions {
             self.exclusions.clear();

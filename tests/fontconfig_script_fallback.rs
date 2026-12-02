@@ -1,6 +1,4 @@
 // Modified by enzUI contributors. See FORK.md.
-//! A script the primary family lacks falls back to the face fontconfig
-//! picks for its language (enzICED), as GTK and Qt applications do.
 #![cfg(all(feature = "fontconfig", target_os = "linux"))]
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
@@ -67,7 +65,6 @@ fn scripts_a_latin_family_lacks_use_the_fontconfig_face() {
             continue;
         };
         if covers(&mut fonts, &expected, first) != Some(true) {
-            // fontconfig itself has nothing for this language here.
             continue;
         }
         let Some(latin) = ["Inter", "Cantarell", "Adwaita Sans", "Liberation Sans"]

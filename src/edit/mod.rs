@@ -331,14 +331,11 @@ pub trait Edit<'buffer> {
     /// Perform an [Action] on the editor.
     fn action(&mut self, font_system: &mut FontSystem, action: Action);
 
-    /// Performs an in-viewport pointer action against layout the caller has
-    /// already prepared.
+    /// Handles an in-viewport pointer action with prepared layout.
     ///
-    /// The default remains conservative. An editor may override this to skip
-    /// dirty discovery when its owner can prove that mutable buffer lines have
-    /// not been exposed since the visible region was shaped. Callers must use
-    /// [`Edit::action`] for out-of-bounds pointers that may need cursor reveal
-    /// or autoscroll.
+    /// An implementation may skip dirty discovery when the caller has kept
+    /// mutable lines private since shaping. Use [`Edit::action`] for pointers
+    /// outside the viewport that can trigger reveal or autoscroll.
     fn action_with_prepared_layout(&mut self, font_system: &mut FontSystem, action: Action) {
         self.action(font_system, action);
     }

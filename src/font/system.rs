@@ -29,12 +29,8 @@ pub struct FontMatchKey {
     pub(crate) id: fontdb::ID,
 }
 
-/// The `wght` axis range of every face read so far, keyed by face.
-///
-/// Querying this lazily — only for faces whose family already matches the
-/// requested or fallback family — avoids opening and parsing every font file in
-/// the database (~1 500 system faces) on the first weight match at app startup.
-/// The range never changes for a face, so each checked file is read at most once.
+// Read and cache a face's weight range only when its family matches, so
+// matching can avoid opening unrelated font files.
 #[derive(Debug, Default)]
 pub(crate) struct WeightAxes {
     ranges: HashMap<fontdb::ID, Option<(f32, f32)>>,
@@ -216,7 +212,6 @@ pub struct FontSystem {
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
-    /// Each face's weight axis, read once (enzUI-ICED #3399).
     pub(crate) weight_axes: WeightAxes,
 
     /// Cache for monospace font matches.
@@ -958,10 +953,6 @@ mod weight_axis_tests {
     use super::*;
     use crate::Weight;
 
-    /// Matching several weights reads each font file at most once (#3399).
-    ///
-    /// Sabotage: make `WeightAxes::range` re-read the file on every call; the
-    /// reads grow with every weight matched.
     #[test]
     fn matching_new_weights_reads_each_font_file_at_most_once() {
         let mut fonts = FontSystem::new();
@@ -974,7 +965,6 @@ mod weight_axis_tests {
             Weight::BOLD,
         ];
 
-        // get_font_matches ranks faces without reading any font files from disk.
         for weight in weights {
             let matches = fonts.get_font_matches(&Attrs::new().weight(weight));
             assert!(matches.len() >= faces, "every face is ranked");
@@ -985,8 +975,6 @@ mod weight_axis_tests {
             "get_font_matches should not eagerly read font files"
         );
 
-        // Shaping across weights reads only faces in the matched family, and
-        // each checked face is read at most once.
         let mut buf = crate::Buffer::new(&mut fonts, crate::Metrics::new(14.0, 20.0));
         for weight in weights {
             buf.set_text(
@@ -1003,7 +991,6 @@ mod weight_axis_tests {
             "{reads} reads for {faces} faces"
         );
 
-        // Re-shaping after clearing the match cache reads nothing more.
         fonts.font_matches_cache.clear();
         for weight in weights {
             buf.set_text(

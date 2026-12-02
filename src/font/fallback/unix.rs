@@ -23,8 +23,7 @@ impl Fallback for PlatformFallback {
         script: unicode_script::Script,
         locale: &str,
     ) -> &'static [&'static str] {
-        // enzICED: fontconfig's family for the script's language comes first,
-        // so a desktop without the Noto family still finds a face that shapes.
+        // Try the desktop's script-specific family before hardcoded fallback families.
         #[cfg(feature = "fontconfig")]
         if let Some(list) =
             crate::fontconfig::script_fallback(script, locale, script_fallback(script, locale))

@@ -25,16 +25,13 @@ pub struct Exclusion {
     pub width: f32,
     /// Height; an exclusion with no height excludes nothing.
     pub height: f32,
-    /// The line whose top [`Self::y`] is measured from, so the exclusion
-    /// moves with that line as the text above it changes, like a float in its
-    /// paragraph; `None` measures from the top of the buffer. Lines before the
-    /// anchor never flow around it, and an anchor past the last line is
-    /// ignored.
+    /// Optional anchor for [`Self::y`]. An exclusion affects only lines at or
+    /// after its anchor, and an anchor beyond the last line is ignored.
     pub line: Option<usize>,
 }
 
 impl Exclusion {
-    /// An exclusion at `x`, `y` of `width` by `height`.
+    /// Creates an exclusion in buffer coordinates.
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
@@ -124,7 +121,6 @@ pub(crate) fn row_bands(
         }
         y += line_height;
     }
-    // Rows that need nothing are left to the full-width default.
     while out
         .last()
         .is_some_and(|band| band.left == 0.0 && band.width == width && band.gap == 0.0)
