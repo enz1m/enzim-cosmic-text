@@ -1,5 +1,6 @@
 // Modified by enzUI contributors. See FORK.md.
 use crate::{Attrs, Font, FontMatchAttrs, HashMap, HashSet, ShapeBuffer};
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
