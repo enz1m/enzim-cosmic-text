@@ -62,27 +62,34 @@ const fn forbidden_fallback() -> &'static [&'static str] {
 }
 
 fn han_unification(locale: &str) -> &'static [&'static str] {
-    // The locale comes from `sys_locale`, which reports BCP-47 tags that
-    // usually carry a region ("ja-JP", "ko-KR", "zh-TW"); other callers may
-    // hand in POSIX-style tags ("ja_JP", "ja_JP.UTF-8"). Matching the whole
-    // tag against bare language codes meant e.g. "ja-JP" fell through to the
-    // Simplified Chinese default, so Japanese systems rendered Han with SC
-    // glyph forms. Compare subtags instead, keeping the zh distinctions.
-    let mut subtags = locale.split(['-', '_', '.', '@']);
-    let lang = subtags.next().unwrap_or(locale);
-    let subtag = subtags.next();
-    match (lang, subtag) {
-        // Japan
-        ("ja", _) => &["Noto Sans CJK JP"],
-        // Korea
-        ("ko", _) => &["Noto Sans CJK KR"],
-        // Hong Kong
-        ("zh", Some("HK")) => &["Noto Sans CJK HK"],
-        // Taiwan, and Traditional-script tags like "zh-Hant(-…)"
-        ("zh", Some("TW")) | ("zh", Some("Hant")) => &["Noto Sans CJK TC"],
-        // Simplified Chinese is the default (also catches "zh-CN" for China)
-        _ => &["Noto Sans CJK SC"],
+    let mut subtags = locale
+        .split(['.', '@'])
+        .next()
+        .unwrap_or("")
+        .split(['-', '_']);
+    let language = subtags.next().unwrap_or("");
+    if language.eq_ignore_ascii_case("ja") {
+        return &["Noto Sans CJK JP"];
     }
+    if language.eq_ignore_ascii_case("ko") {
+        return &["Noto Sans CJK KR"];
+    }
+    if language.eq_ignore_ascii_case("zh") {
+        let subtag = subtags.next().unwrap_or("");
+        let traditional = subtag.eq_ignore_ascii_case("Hant");
+        let region = if traditional {
+            subtags.next().unwrap_or("")
+        } else {
+            subtag
+        };
+        if region.eq_ignore_ascii_case("HK") {
+            return &["Noto Sans CJK HK"];
+        }
+        if traditional || region.eq_ignore_ascii_case("TW") {
+            return &["Noto Sans CJK TC"];
+        }
+    }
+    &["Noto Sans CJK SC"]
 }
 
 // Fallbacks to use per script
@@ -148,6 +155,12 @@ fn script_fallback(script: Script, locale: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::han_unification;
+
+    #[test]
+    fn han_unification_preserves_hong_kong_after_the_script() {
+        assert_eq!(han_unification("zh-Hant-HK"), &["Noto Sans CJK HK"]);
+        assert_eq!(han_unification("ZH-hant-hk"), &["Noto Sans CJK HK"]);
+    }
 
     #[test]
     fn han_unification_handles_locales_with_region_subtags() {
