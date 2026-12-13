@@ -35,20 +35,11 @@ pub struct FontMatchKey {
 #[derive(Debug, Default)]
 pub(crate) struct WeightAxes {
     ranges: HashMap<fontdb::ID, Option<(f32, f32)>>,
-    /// Font files read to fill `ranges`.
-    #[cfg(test)]
-    reads: usize,
 }
 
 impl WeightAxes {
     fn range(&mut self, id: fontdb::ID, db: &fontdb::Database) -> Option<(f32, f32)> {
-        #[cfg(test)]
-        let reads = &mut self.reads;
         *self.ranges.entry(id).or_insert_with(|| {
-            #[cfg(test)]
-            {
-                *reads += 1;
-            }
             db.with_face_data(id, |font_data, face_index| {
                 let font_ref = skrifa::FontRef::from_index(font_data, face_index).ok()?;
                 let axis = font_ref.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
@@ -63,12 +54,6 @@ impl WeightAxes {
             let w = weight as f32;
             w >= min && w <= max
         })
-    }
-
-    /// Font files read so far.
-    #[cfg(test)]
-    pub(crate) fn reads(&self) -> usize {
-        self.reads
     }
 }
 
