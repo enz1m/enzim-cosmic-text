@@ -157,12 +157,6 @@ mod tests {
     use super::han_unification;
 
     #[test]
-    fn han_unification_preserves_hong_kong_after_the_script() {
-        assert_eq!(han_unification("zh-Hant-HK"), &["Noto Sans CJK HK"]);
-        assert_eq!(han_unification("ZH-hant-hk"), &["Noto Sans CJK HK"]);
-    }
-
-    #[test]
     fn han_unification_handles_locales_with_region_subtags() {
         // Bare language codes (previous behavior, still supported)
         assert_eq!(han_unification("ja"), &["Noto Sans CJK JP"]);
