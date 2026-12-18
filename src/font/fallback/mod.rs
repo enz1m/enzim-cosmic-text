@@ -334,6 +334,17 @@ impl<'a> FontFallbackIter<'a> {
                 nearest = Some(*m_key);
             }
         }
+        // A desktop can request a family absent from the sandbox. Prefer the
+        // configured sans face over an unrelated exact-weight fallback.
+        if nearest.is_none() && matches!(default_family, Family::Name(_)) {
+            let id = self.font_system.db().query(&fontdb::Query {
+                families: &[Family::SansSerif],
+                weight: self.ideal_weight,
+                stretch: self.attrs.stretch,
+                style: self.attrs.style,
+            })?;
+            return self.font_match_keys.iter().find(|key| key.id == id).copied();
+        }
         nearest
     }
 
