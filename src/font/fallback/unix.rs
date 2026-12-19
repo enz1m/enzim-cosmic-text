@@ -23,14 +23,14 @@ impl Fallback for PlatformFallback {
         script: unicode_script::Script,
         locale: &str,
     ) -> &'static [&'static str] {
-        // Try the desktop's script-specific family before hardcoded fallback families.
+        let built_in = script_fallback(script, locale);
+        // Built-in sans-serif and locale-aware Han families come first, with
+        // fontconfig appended so desktops without Noto still find a face.
         #[cfg(feature = "fontconfig")]
-        if let Some(list) =
-            crate::fontconfig::script_fallback(script, locale, script_fallback(script, locale))
-        {
+        if let Some(list) = crate::fontconfig::script_fallback(script, locale, built_in) {
             return list;
         }
-        script_fallback(script, locale)
+        built_in
     }
 }
 
@@ -62,34 +62,13 @@ const fn forbidden_fallback() -> &'static [&'static str] {
 }
 
 fn han_unification(locale: &str) -> &'static [&'static str] {
-    let mut subtags = locale
-        .split(['.', '@'])
-        .next()
-        .unwrap_or("")
-        .split(['-', '_']);
-    let language = subtags.next().unwrap_or("");
-    if language.eq_ignore_ascii_case("ja") {
-        return &["Noto Sans CJK JP"];
+    match super::han_variant(locale) {
+        super::HanVariant::Jp => &["Noto Sans CJK JP"],
+        super::HanVariant::Kr => &["Noto Sans CJK KR"],
+        super::HanVariant::Hk => &["Noto Sans CJK HK"],
+        super::HanVariant::Tc => &["Noto Sans CJK TC"],
+        super::HanVariant::Sc => &["Noto Sans CJK SC"],
     }
-    if language.eq_ignore_ascii_case("ko") {
-        return &["Noto Sans CJK KR"];
-    }
-    if language.eq_ignore_ascii_case("zh") {
-        let subtag = subtags.next().unwrap_or("");
-        let traditional = subtag.eq_ignore_ascii_case("Hant");
-        let region = if traditional {
-            subtags.next().unwrap_or("")
-        } else {
-            subtag
-        };
-        if region.eq_ignore_ascii_case("HK") {
-            return &["Noto Sans CJK HK"];
-        }
-        if traditional || region.eq_ignore_ascii_case("TW") {
-            return &["Noto Sans CJK TC"];
-        }
-    }
-    &["Noto Sans CJK SC"]
 }
 
 // Fallbacks to use per script
@@ -127,8 +106,10 @@ fn script_fallback(script: Script, locale: &str) -> &'static [&'static str] {
         Script::Khmer => &["Noto Sans Khmer"],
         Script::Lao => &["Noto Sans Lao"],
         Script::Malayalam => &["Noto Sans Malayalam"],
+        Script::Meetei_Mayek => &["Noto Sans Meetei Mayek"],
         Script::Mongolian => &["Noto Sans Mongolian"],
         Script::Myanmar => &["Noto Sans Myanmar"],
+        Script::Ol_Chiki => &["Noto Sans Ol Chiki"],
         Script::Oriya => &["Noto Sans Oriya"],
         Script::Runic => &["Noto Sans Runic"],
         Script::Sinhala => &["Noto Sans Sinhala"],

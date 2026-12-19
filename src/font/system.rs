@@ -176,7 +176,7 @@ impl FontCachedCodepointSupportInfo {
 /// Access to the system fonts.
 pub struct FontSystem {
     /// The locale of the system.
-    locale: String,
+    pub(crate) locale: String,
 
     /// The underlying font database.
     db: fontdb::Database,
@@ -430,6 +430,21 @@ impl FontSystem {
     /// Get the locale.
     pub fn locale(&self) -> &str {
         &self.locale
+    }
+
+    /// Update the locale used for script fallback and OpenType localization,
+    /// invalidating cached fallback and shaped-run state.
+    pub fn set_locale(&mut self, locale: String) {
+        if self.locale == locale {
+            return;
+        }
+        self.locale = locale;
+        self.fallbacks = Fallbacks::new(self.dyn_fallback.as_ref(), &[], &self.locale);
+        self.font_matches_cache.clear();
+        #[cfg(feature = "shape-run-cache")]
+        {
+            self.shape_run_cache = crate::ShapeRunCache::default();
+        }
     }
 
     /// Get the database.
@@ -846,6 +861,12 @@ impl FontSystem {
 
     #[cfg(feature = "std")]
     fn get_locale() -> String {
+        if let Ok(locale) = std::env::var("ENZUI_LOCALE") {
+            let trimmed = locale.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
         sys_locale::get_locale().unwrap_or_else(|| {
             log::warn!("failed to get system locale, falling back to en-US");
             String::from("en-US")

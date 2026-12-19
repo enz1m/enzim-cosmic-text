@@ -150,6 +150,7 @@ fn shape_fallback(
     start_run: usize,
     end_run: usize,
     span_rtl: bool,
+    locale: &str,
 ) -> HashSet<usize> {
     let run = &line[start_run..end_run];
 
@@ -163,6 +164,9 @@ fn shape_fallback(
     } else {
         harfrust::Direction::LeftToRight
     });
+    if let Ok(language) = core::str::FromStr::from_str(locale) {
+        buffer.set_language(language);
+    }
     if run.contains('\t') {
         // Push string to buffer, replacing tabs with spaces
         //TODO: Find a way to do this with minimal allocating, calling
@@ -392,9 +396,9 @@ fn shape_run(
 
     let glyph_start = glyphs.len();
     let mut missing = {
-        let scratch = font_iter.shape_caches();
+        let (locale, scratch) = font_iter.locale_and_shape_caches();
         shape_fallback(
-            scratch, glyphs, &font, line, attrs_list, start_run, end_run, span_rtl,
+            scratch, glyphs, &font, line, attrs_list, start_run, end_run, span_rtl, locale,
         )
     };
 
@@ -433,7 +437,7 @@ fn shape_run(
             font_iter.face_name(font.id())
         );
         let mut fb_glyphs = Vec::new();
-        let scratch = font_iter.shape_caches();
+        let (locale, scratch) = font_iter.locale_and_shape_caches();
         let fb_missing = shape_fallback(
             scratch,
             &mut fb_glyphs,
@@ -443,6 +447,7 @@ fn shape_run(
             start_run,
             end_run,
             span_rtl,
+            locale,
         );
 
         // Keep clusters that were missing, and not missing in the fallback font
@@ -1267,7 +1272,7 @@ impl ShapeSpan {
 
                         if let Some(font) = font_iter.next() {
                             let mut glyphs = Vec::new();
-                            let scratch = font_iter.shape_caches();
+                            let (locale, scratch) = font_iter.locale_and_shape_caches();
                             shape_fallback(
                                 scratch,
                                 &mut glyphs,
@@ -1277,6 +1282,7 @@ impl ShapeSpan {
                                 0,
                                 probe_text.len(),
                                 false,
+                                locale,
                             );
 
                             // 1. If we have fewer glyphs than chars, it's definitely a ligature (e.g. -> becoming 1 arrow).

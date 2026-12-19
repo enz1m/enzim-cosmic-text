@@ -166,6 +166,73 @@ impl Fallbacks {
     }
 }
 
+/// Resolved Han ideograph variant for a BCP-47 or POSIX locale tag.
+///
+/// Explicit Chinese script subtags (`Hans`, `Hant`) take precedence over
+/// regions; Hong Kong and Macao retain HK for Traditional Chinese or when no
+/// script is given. Ambiguous `zh` defaults to Simplified Chinese.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HanVariant {
+    Sc,
+    Tc,
+    Hk,
+    Jp,
+    Kr,
+}
+
+pub(crate) fn han_variant(locale: &str) -> HanVariant {
+    let mut subtags = locale
+        .split(['.', '@'])
+        .next()
+        .unwrap_or("")
+        .split(['-', '_']);
+    let language = subtags.next().unwrap_or("");
+    if language.eq_ignore_ascii_case("ja") {
+        return HanVariant::Jp;
+    }
+    if language.eq_ignore_ascii_case("ko") {
+        return HanVariant::Kr;
+    }
+    if language.eq_ignore_ascii_case("zh") {
+        let mut has_hans = false;
+        let mut has_hant = false;
+        let mut has_hk_mo = false;
+        let mut has_tw = false;
+        for subtag in subtags {
+            // Stop at any BCP-47 extension or private-use singleton (e.g. `x`, `u`, `t`).
+            if subtag.len() == 1 {
+                break;
+            }
+            if subtag.eq_ignore_ascii_case("hans") {
+                has_hans = true;
+            } else if subtag.eq_ignore_ascii_case("hant") {
+                has_hant = true;
+            } else if subtag.eq_ignore_ascii_case("hk") || subtag.eq_ignore_ascii_case("mo") {
+                has_hk_mo = true;
+            } else if subtag.eq_ignore_ascii_case("tw") {
+                has_tw = true;
+            }
+        }
+        if has_hans {
+            return HanVariant::Sc;
+        }
+        if has_hant {
+            return if has_hk_mo {
+                HanVariant::Hk
+            } else {
+                HanVariant::Tc
+            };
+        }
+        if has_hk_mo {
+            return HanVariant::Hk;
+        }
+        if has_tw {
+            return HanVariant::Tc;
+        }
+    }
+    HanVariant::Sc
+}
+
 pub use platform::PlatformFallback;
 
 #[cfg(not(feature = "warn_on_missing_glyphs"))]
@@ -195,6 +262,7 @@ pub struct FontFallbackIter<'a> {
     script_i: (usize, usize),
     common_i: usize,
     other_i: usize,
+    other_serif_i: usize,
     end: bool,
     ideal_weight: fontdb::Weight,
     attrs: &'a Attrs<'a>,
@@ -238,6 +306,7 @@ impl<'a> FontFallbackIter<'a> {
             script_i: (0, 0),
             common_i: 0,
             other_i: 0,
+            other_serif_i: 0,
             end: false,
             ideal_weight,
             attrs,
@@ -307,8 +376,42 @@ impl<'a> FontFallbackIter<'a> {
         &mut self.font_system.shape_buffer
     }
 
+    pub fn locale_and_shape_caches(&mut self) -> (&str, &mut ShapeBuffer) {
+        (&self.font_system.locale, &mut self.font_system.shape_buffer)
+    }
+
     fn face_contains_family(&self, id: fontdb::ID, family_name: &str) -> bool {
         self.font_system.face_contains_family(id, family_name)
+    }
+
+    fn best_face_for_family(&mut self, family_name: &str) -> Option<fontdb::ID> {
+        for m_key in self.font_match_keys.iter() {
+            if self.face_contains_family(m_key.id, family_name)
+                && (m_key.font_weight_diff == 0
+                    || self
+                        .font_system
+                        .face_supports_variable_weight(m_key.id, self.ideal_weight.0))
+            {
+                return Some(m_key.id);
+            }
+        }
+        self.font_match_keys
+            .iter()
+            .find(|m_key| self.face_contains_family(m_key.id, family_name))
+            .map(|m_key| m_key.id)
+    }
+
+    fn wants_serif(&self) -> bool {
+        matches!(self.attrs.family, Family::Serif)
+            || matches!(self.attrs.family, Family::Name(name) if name.contains("Serif"))
+    }
+
+    fn face_is_serif(&self, id: fontdb::ID) -> bool {
+        self.font_system.db().face(id).is_some_and(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.contains("Serif"))
+        })
     }
 
     fn default_font_match_key(&mut self) -> Option<FontMatchKey> {
@@ -535,16 +638,9 @@ impl<'a> FontFallbackIter<'a> {
             while self.script_i.1 < script_families.len() {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
-                for m_key in self.font_match_keys.iter() {
-                    if self.face_contains_family(m_key.id, script_family)
-                        && (m_key.font_weight_diff == 0
-                            || self
-                                .font_system
-                                .face_supports_variable_weight(m_key.id, self.ideal_weight.0))
-                    {
-                        if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                            return Some(font);
-                        }
+                if let Some(id) = self.best_face_for_family(script_family) {
+                    if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                        return Some(font);
                     }
                 }
                 log::debug!(
@@ -563,16 +659,9 @@ impl<'a> FontFallbackIter<'a> {
         while self.common_i < common_families.len() {
             let common_family = common_families[self.common_i];
             self.common_i += 1;
-            for m_key in self.font_match_keys.iter() {
-                if self.face_contains_family(m_key.id, common_family)
-                    && (m_key.font_weight_diff == 0
-                        || self
-                            .font_system
-                            .face_supports_variable_weight(m_key.id, self.ideal_weight.0))
-                {
-                    if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
-                        return Some(font);
-                    }
+            if let Some(id) = self.best_face_for_family(common_family) {
+                if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                    return Some(font);
                 }
             }
             log::debug!("failed to find family '{common_family}'");
@@ -581,9 +670,13 @@ impl<'a> FontFallbackIter<'a> {
         //TODO: do we need to do this?
         //TODO: do not evaluate fonts more than once!
         let forbidden_families = fallbacks.forbidden_fallback();
+        let wants_serif = self.wants_serif();
         while self.other_i < self.font_match_keys.len() {
             let id = self.font_match_keys[self.other_i].id;
             self.other_i += 1;
+            if !wants_serif && self.face_is_serif(id) {
+                continue;
+            }
             if forbidden_families
                 .iter()
                 .all(|family_name| !self.face_contains_family(id, family_name))
@@ -592,6 +685,25 @@ impl<'a> FontFallbackIter<'a> {
             {
                 if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
                     return Some(font);
+                }
+            }
+        }
+        if !wants_serif {
+            while self.other_serif_i < self.font_match_keys.len() {
+                let id = self.font_match_keys[self.other_serif_i].id;
+                self.other_serif_i += 1;
+                if !self.face_is_serif(id) {
+                    continue;
+                }
+                if forbidden_families
+                    .iter()
+                    .all(|family_name| !self.face_contains_family(id, family_name))
+                    && (self.missing_chars.is_empty()
+                        || self.font_system.face_draws_any(id, &self.missing_chars))
+                {
+                    if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                        return Some(font);
+                    }
                 }
             }
         }

@@ -147,12 +147,12 @@ pub fn match_pattern(pattern: &str) -> Option<FontMatch> {
 /// The fontconfig language that best stands for `script`, given the
 /// text's `locale` for scripts several languages share.
 pub fn script_language(script: Script, locale: &str) -> Option<&'static str> {
-    let han = || match locale {
-        l if l.starts_with("ja") => "ja",
-        l if l.starts_with("ko") => "ko",
-        l if l.starts_with("zh-HK") || l.starts_with("zh-hk") => "zh-hk",
-        l if l.starts_with("zh-TW") || l.starts_with("zh-tw") || l.contains("Hant") => "zh-tw",
-        _ => "zh-cn",
+    let han = || match super::fallback::han_variant(locale) {
+        super::fallback::HanVariant::Jp => "ja",
+        super::fallback::HanVariant::Kr => "ko",
+        super::fallback::HanVariant::Hk => "zh-hk",
+        super::fallback::HanVariant::Tc => "zh-tw",
+        super::fallback::HanVariant::Sc => "zh-cn",
     };
     Some(match script {
         Script::Arabic => "ar",
@@ -174,8 +174,10 @@ pub fn script_language(script: Script, locale: &str) -> Option<&'static str> {
         Script::Khmer => "km",
         Script::Lao => "lo",
         Script::Malayalam => "ml",
+        Script::Meetei_Mayek => "mni",
         Script::Mongolian => "mn",
         Script::Myanmar => "my",
+        Script::Ol_Chiki => "sat",
         Script::Oriya => "or",
         Script::Sinhala => "si",
         Script::Syriac => "syr",
@@ -189,8 +191,8 @@ pub fn script_language(script: Script, locale: &str) -> Option<&'static str> {
     })
 }
 
-/// fontconfig's family for `script`, followed by `built_in`, cached per
-/// script and locale. `None` when fontconfig has no answer for the script.
+/// `built_in` script families followed by fontconfig's family for `script`,
+/// cached per script and locale. `None` when fontconfig has no answer.
 pub(crate) fn script_fallback(
     script: Script,
     locale: &str,
@@ -211,8 +213,12 @@ pub(crate) fn script_fallback(
     let list = match_pattern(&alloc::format!("sans-serif:lang={language}")).map(|found| {
         let family: &'static str = Box::leak(found.family.into_boxed_str());
         let mut list: Vec<&'static str> = Vec::with_capacity(built_in.len() + 1);
-        list.push(family);
-        list.extend(built_in.iter().filter(|name| **name != family));
+        list.extend_from_slice(built_in);
+        let built_in_is_serif = built_in.iter().any(|name| name.contains("Serif"));
+        let fc_is_serif = family.contains("Serif");
+        if !built_in.contains(&family) && (!fc_is_serif || built_in_is_serif) {
+            list.push(family);
+        }
         let list: &'static [&'static str] = Box::leak(list.into_boxed_slice());
         list
     });
