@@ -18,3 +18,7 @@ git lfs pull
 See [FORK.md](FORK.md) for the base and patch list,
 [VALIDATION.md](VALIDATION.md) for checks. The
 [upstream README](README.upstream.md) is retained.
+
+## Community
+
+Questions, ideas or something to show? Join the [enzimOS forum](https://forum.enzim.dev).
